@@ -1,0 +1,2 @@
+# USB Serial/JTAG - единственный разъём на ESP32-C3 SuperMini, через него и консоль, и прошивка
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
