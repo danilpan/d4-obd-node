@@ -6,11 +6,16 @@
 // которая проверяет сервис по белому списку - см. CLAUDE.md "Правила
 // безопасности для шины".
 //
-// ESP-NOW к дисплею пока НЕ реализован: формат сообщений не согласован (см.
-// CLAUDE.md "Открытые вопросы"). Результаты пока только печатаются в консоль.
+// Результаты опроса (телеметрия + DTC) кэшируются и отправляются по ESP-NOW
+// дисплею после каждого полного цикла опроса / проверки DTC - см.
+// espnow_link.h и d4_protocol.h (формат согласован, CLAUDE.md -> "Формат
+// сообщений ESP-NOW"). Пока дисплей не запэйрен, espnow_link_send() просто
+// возвращает ESP_ERR_INVALID_STATE и не отправляет ничего - в консоль
+// результаты печатаются независимо от этого.
 // Сон по тишине на шине / низкому напряжению - реализован.
 
 #include <stdio.h>
+#include <string.h>
 #include "esp_err.h"
 #include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
@@ -19,7 +24,9 @@
 #include "battery_adc.h"
 #include "board.h"
 #include "can_driver.h"
+#include "d4_protocol.h"
 #include "dtc.h"
+#include "espnow_link.h"
 #include "obd_pid.h"
 
 #define PID_RESPONSE_TIMEOUT_MS 150
@@ -30,6 +37,9 @@
 #define DEEP_SLEEP_RECHECK_S    60
 #define START_RETRY_SLEEP_S     10
 
+static d4_telemetry_msg_t s_telemetry = {.type = D4_MSG_TELEMETRY};
+static float s_last_vbat = 0.0f;
+
 static void go_to_sleep(uint32_t seconds) {
     printf("# sleep: deep sleep for %lus\n", (unsigned long)seconds);
     can_driver_stop_active();
@@ -37,7 +47,52 @@ static void go_to_sleep(uint32_t seconds) {
     esp_deep_sleep_start(); // не возвращается
 }
 
+static void update_telemetry_field(obd_pid_t pid, float value) {
+    switch (pid) {
+    case OBD_PID_ENGINE_LOAD:
+        s_telemetry.engine_load_pct = value;
+        s_telemetry.valid_mask |= D4_VALID_ENGINE_LOAD;
+        break;
+    case OBD_PID_COOLANT_TEMP:
+        s_telemetry.coolant_temp_c = value;
+        s_telemetry.valid_mask |= D4_VALID_COOLANT_TEMP;
+        break;
+    case OBD_PID_INTAKE_MAP:
+        s_telemetry.intake_map_kpa = value;
+        s_telemetry.valid_mask |= D4_VALID_INTAKE_MAP;
+        break;
+    case OBD_PID_RPM:
+        s_telemetry.rpm = value;
+        s_telemetry.valid_mask |= D4_VALID_RPM;
+        break;
+    case OBD_PID_VEHICLE_SPEED:
+        s_telemetry.vehicle_speed_kmh = value;
+        s_telemetry.valid_mask |= D4_VALID_VEHICLE_SPEED;
+        break;
+    case OBD_PID_TIMING_ADVANCE:
+        s_telemetry.timing_advance_deg = value;
+        s_telemetry.valid_mask |= D4_VALID_TIMING_ADVANCE;
+        break;
+    case OBD_PID_INTAKE_AIR_TEMP:
+        s_telemetry.intake_air_temp_c = value;
+        s_telemetry.valid_mask |= D4_VALID_INTAKE_AIR_TEMP;
+        break;
+    case OBD_PID_THROTTLE_POS:
+        s_telemetry.throttle_pos_pct = value;
+        s_telemetry.valid_mask |= D4_VALID_THROTTLE_POS;
+        break;
+    }
+}
+
+static void send_dtc_message(uint8_t source, const dtc_list_t *dtcs) {
+    d4_dtc_msg_t msg = {.type = D4_MSG_DTC, .source = source, .count = dtcs->count};
+    _Static_assert(sizeof(msg.codes) == sizeof(dtcs->codes), "d4_dtc_msg_t.codes must match dtc_list_t.codes layout");
+    memcpy(msg.codes, dtcs->codes, sizeof(msg.codes));
+    espnow_link_send(&msg, sizeof(msg));
+}
+
 // Запрашивает и печатает сохранённые DTC, ждёт ответ не дольше timeout.
+// Обновляет s_telemetry.dtc_count и шлёт d4_dtc_msg_t дисплею при ответе.
 static void poll_dtc_once(void) {
     if (dtc_request_stored() != ESP_OK) {
         return;
@@ -57,12 +112,15 @@ static void poll_dtc_once(void) {
                     printf("# dtc: %s\n", dtcs.codes[i]);
                 }
             }
+            s_telemetry.dtc_count = dtcs.count;
+            send_dtc_message(0x03, &dtcs);
             return;
         }
     }
 }
 
-// Запрашивает один PID уровня 1 и печатает значение, если ECU ответил вовремя.
+// Запрашивает один PID уровня 1, печатает значение и кэширует его в
+// s_telemetry, если ECU ответил вовремя.
 static void poll_pid_once(obd_pid_t pid) {
     if (obd_pid_request(pid) != ESP_OK) {
         return;
@@ -76,6 +134,7 @@ static void poll_pid_once(obd_pid_t pid) {
         float value;
         if (obd_pid_try_parse(&frame, pid, &value)) {
             printf("%s=%.1f%s\n", obd_pid_name(pid), value, obd_pid_unit(pid));
+            update_telemetry_field(pid, value);
             return;
         }
     }
@@ -86,6 +145,9 @@ void app_main(void) {
 
     can_driver_rs_init();
     battery_adc_init();
+    if (espnow_link_init(NULL) != ESP_OK) {
+        printf("# espnow: init failed, continuing without it\n");
+    }
 
     uint32_t bitrate = can_driver_autodetect();
     if (can_driver_start_active(bitrate) != ESP_OK) {
@@ -103,18 +165,32 @@ void app_main(void) {
         poll_pid_once(obd_pid_level1_list[pid_index]);
         pid_index = (pid_index + 1) % obd_pid_level1_count;
 
+        if (pid_index == 0) {
+            // Полный цикл опроса PID уровня 1 завершён - шлём снимок дисплею.
+            s_telemetry.seq++;
+            s_telemetry.vbat_v = s_last_vbat;
+            s_telemetry.flags = 0;
+            if (s_telemetry.dtc_count > 0) {
+                s_telemetry.flags |= D4_FLAG_DTC_PRESENT;
+            }
+            if (s_last_vbat > 0.0f && s_last_vbat < VBAT_SLEEP_THRESHOLD) {
+                s_telemetry.flags |= D4_FLAG_LOW_BATTERY;
+            }
+            espnow_link_send(&s_telemetry, sizeof(s_telemetry));
+        }
+
         if ((int32_t)(xTaskGetTickCount() - next_dtc_check) >= 0) {
             poll_dtc_once();
             next_dtc_check = xTaskGetTickCount() + pdMS_TO_TICKS(DTC_CHECK_PERIOD_MS);
         }
 
         if ((int32_t)(xTaskGetTickCount() - next_status) >= 0) {
-            float vbat = battery_adc_read_voltage();
+            s_last_vbat = battery_adc_read_voltage();
             uint32_t silence_s = can_driver_seconds_since_last_rx();
-            printf("# status: vbat=%.2fV bus_silence=%lus\n", vbat, (unsigned long)silence_s);
+            printf("# status: vbat=%.2fV bus_silence=%lus\n", s_last_vbat, (unsigned long)silence_s);
             next_status = xTaskGetTickCount() + pdMS_TO_TICKS(STATUS_PERIOD_MS);
 
-            if (silence_s >= BUS_SILENCE_SLEEP_S || vbat < VBAT_SLEEP_THRESHOLD) {
+            if (silence_s >= BUS_SILENCE_SLEEP_S || s_last_vbat < VBAT_SLEEP_THRESHOLD) {
                 go_to_sleep(DEEP_SLEEP_RECHECK_S);
                 return; // не достигается - esp_deep_sleep_start() не возвращается
             }
