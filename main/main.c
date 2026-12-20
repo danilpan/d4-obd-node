@@ -27,6 +27,7 @@
 #include "d4_protocol.h"
 #include "dtc.h"
 #include "espnow_link.h"
+#include "health.h"
 #include "obd_pid.h"
 #include "susp_uds.h"
 
@@ -222,6 +223,7 @@ void app_main(void) {
         if ((int32_t)(xTaskGetTickCount() - next_status) >= 0) {
             s_last_vbat = battery_adc_read_voltage();
             uint32_t silence_s = can_driver_seconds_since_last_rx();
+            health_tick(s_telemetry.seq);
             printf("# status: vbat=%.2fV bus_silence=%lus\n", s_last_vbat, (unsigned long)silence_s);
             next_status = xTaskGetTickCount() + pdMS_TO_TICKS(STATUS_PERIOD_MS);
 
