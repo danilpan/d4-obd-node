@@ -16,6 +16,7 @@ typedef enum {
     D4_MSG_DTC           = 0x02, // узел -> дисплей, после каждой проверки DTC (режим 0x03)
     D4_MSG_SUSPENSION    = 0x03, // узел -> дисплей, раз в цикл опроса высот подвески (UDS 0x22 к 0x7D3)
     D4_MSG_TERRAIN       = 0x04, // узел -> дисплей, режим Terrain Response (широковещательный кадр 0x422)
+    D4_MSG_TRANS_TEMP    = 0x05, // узел -> дисплей, температура АКПП (источник пока не найден - см. CLAUDE.md)
     D4_MSG_PAIR_REQUEST  = 0x10, // broadcast, открытым текстом, только в режиме пэйринга
     D4_MSG_PAIR_RESPONSE = 0x11, // unicast, открытым текстом, только в режиме пэйринга
 } d4_msg_type_t;
@@ -95,6 +96,16 @@ typedef struct __attribute__((packed)) {
     uint8_t valid; // 1 - кадр 0x422 был недавно; 0 - нет данных
     uint8_t raw;   // D4_TERRAIN_RAW_*; неизвестное значение дисплей показывает как "--"
 } d4_terrain_msg_t;
+
+// Температура АКПП, °C. Источник (UDS DID блока АКПП 0x7E1/0x7E9?) ещё не
+// найден, узел это сообщение пока не шлёт - формат зарезервирован, дисплей
+// показывает "--" до появления данных.
+typedef struct __attribute__((packed)) {
+    uint8_t type;  // D4_MSG_TRANS_TEMP
+    uint8_t seq;
+    uint8_t valid; // 1 - значение свежее
+    float temp_c;
+} d4_trans_temp_msg_t;
 
 #define D4_PAIR_NONCE_LEN 8
 #define D4_PAIR_LMK_LEN   16 // = ESP_NOW_KEY_LEN
