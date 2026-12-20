@@ -28,6 +28,7 @@
 #include "dtc.h"
 #include "espnow_link.h"
 #include "obd_pid.h"
+#include "susp_uds.h"
 
 #define PID_RESPONSE_TIMEOUT_MS 150
 #define DTC_CHECK_PERIOD_MS     10000
@@ -38,6 +39,7 @@
 #define START_RETRY_SLEEP_S     10
 
 static d4_telemetry_msg_t s_telemetry = {.type = D4_MSG_TELEMETRY};
+static d4_suspension_msg_t s_susp = {.type = D4_MSG_SUSPENSION};
 static float s_last_vbat = 0.0f;
 
 static void go_to_sleep(uint32_t seconds) {
@@ -140,6 +142,38 @@ static void poll_pid_once(obd_pid_t pid) {
     }
 }
 
+// Опрашивает высоты четырёх углов и шлёт снимок дисплею. Если первый же угол
+// не ответил (блок молчит/спит) - остальные пропускаются, чтобы не тормозить
+// опрос PID на 4*таймаут; valid_mask тогда нулевой, дисплей покажет "--".
+static void poll_suspension(void) {
+    s_susp.valid_mask = 0;
+    for (int c = 0; c < SUSP_CORNER_COUNT; c++) {
+        bool got = false;
+        if (susp_uds_request((susp_corner_t)c) == ESP_OK) {
+            TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(PID_RESPONSE_TIMEOUT_MS);
+            while (!got && xTaskGetTickCount() < deadline) {
+                can_rx_item_t frame;
+                if (!can_driver_receive(&frame, pdMS_TO_TICKS(20))) {
+                    continue;
+                }
+                float h;
+                if (susp_uds_try_parse(&frame, (susp_corner_t)c, &h)) {
+                    s_susp.height[c] = h;
+                    s_susp.valid_mask |= (uint8_t)(1u << c);
+                    got = true;
+                }
+            }
+        }
+        if (!got && c == 0) {
+            break;
+        }
+    }
+    printf("suspension FL=%.0f FR=%.0f RL=%.0f RR=%.0f valid=0x%02x\n", s_susp.height[0], s_susp.height[1],
+           s_susp.height[2], s_susp.height[3], s_susp.valid_mask);
+    s_susp.seq++;
+    espnow_link_send(&s_susp, sizeof(s_susp));
+}
+
 void app_main(void) {
     printf("# D4 OBD-node v0.1 starting...\n");
 
@@ -177,6 +211,7 @@ void app_main(void) {
                 s_telemetry.flags |= D4_FLAG_LOW_BATTERY;
             }
             espnow_link_send(&s_telemetry, sizeof(s_telemetry));
+            poll_suspension();
         }
 
         if ((int32_t)(xTaskGetTickCount() - next_dtc_check) >= 0) {

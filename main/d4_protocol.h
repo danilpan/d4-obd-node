@@ -14,6 +14,7 @@
 typedef enum {
     D4_MSG_TELEMETRY     = 0x01, // узел -> дисплей, раз в полный цикл опроса PID уровня 1
     D4_MSG_DTC           = 0x02, // узел -> дисплей, после каждой проверки DTC (режим 0x03)
+    D4_MSG_SUSPENSION    = 0x03, // узел -> дисплей, раз в цикл опроса высот подвески (UDS 0x22 к 0x7D3)
     D4_MSG_PAIR_REQUEST  = 0x10, // broadcast, открытым текстом, только в режиме пэйринга
     D4_MSG_PAIR_RESPONSE = 0x11, // unicast, открытым текстом, только в режиме пэйринга
 } d4_msg_type_t;
@@ -60,6 +61,23 @@ typedef struct __attribute__((packed)) {
     uint8_t count;  // 0..D4_DTC_MAX_CODES
     char codes[D4_DTC_MAX_CODES][D4_DTC_CODE_LEN];
 } d4_dtc_msg_t;
+
+// Высота подвески по углам. Источник - UDS 0x22 к блоку 0x7D3 (ответ 0x7DB),
+// DID 0x3B03 (FL), 0x3B04 (FR), 0x3B05 (RL), 0x3B06 (RR, НЕ подтверждён - см.
+// CLAUDE.md "Высота подвески и угол руля через UDS"). Значение = raw - 200,
+// единицы (мм или условные) не определены. Бит valid_mask установлен, только
+// если угол ответил в ЭТОМ цикле опроса (в отличие от telemetry - не "когда-либо").
+#define D4_SUSP_FL (1 << 0)
+#define D4_SUSP_FR (1 << 1)
+#define D4_SUSP_RL (1 << 2)
+#define D4_SUSP_RR (1 << 3)
+
+typedef struct __attribute__((packed)) {
+    uint8_t type;       // D4_MSG_SUSPENSION
+    uint8_t seq;
+    uint8_t valid_mask; // D4_SUSP_*
+    float height[4];    // FL, FR, RL, RR
+} d4_suspension_msg_t;
 
 #define D4_PAIR_NONCE_LEN 8
 #define D4_PAIR_LMK_LEN   16 // = ESP_NOW_KEY_LEN
