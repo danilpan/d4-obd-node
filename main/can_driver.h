@@ -54,3 +54,7 @@ bool can_driver_is_bus_off(void);
 // Секунды с момента последнего принятого кадра - для детектора тишины шины
 // (критерий сна наряду с напряжением АКБ, см. CLAUDE.md).
 uint32_t can_driver_seconds_since_last_rx(void);
+
+// Последний режим Terrain Response (кадр 0x422, байт 7), пойманный пассивно.
+// false - кадра не было последние ~3 с.
+bool can_driver_terrain(uint8_t *raw);

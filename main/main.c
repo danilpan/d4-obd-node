@@ -41,6 +41,7 @@
 
 static d4_telemetry_msg_t s_telemetry = {.type = D4_MSG_TELEMETRY};
 static d4_suspension_msg_t s_susp = {.type = D4_MSG_SUSPENSION};
+static d4_terrain_msg_t s_terrain_msg = {.type = D4_MSG_TERRAIN};
 static float s_last_vbat = 0.0f;
 
 static void go_to_sleep(uint32_t seconds) {
@@ -213,6 +214,9 @@ void app_main(void) {
             }
             espnow_link_send(&s_telemetry, sizeof(s_telemetry));
             poll_suspension();
+            s_terrain_msg.valid = can_driver_terrain(&s_terrain_msg.raw) ? 1 : 0;
+            s_terrain_msg.seq++;
+            espnow_link_send(&s_terrain_msg, sizeof(s_terrain_msg));
         }
 
         if ((int32_t)(xTaskGetTickCount() - next_dtc_check) >= 0) {

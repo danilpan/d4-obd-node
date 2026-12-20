@@ -125,6 +125,11 @@ uint32_t can_driver_autodetect(void) {
 
 // --- Активный узел (TX+RX, RS снят со standby) ---
 
+// Пассивно запоминаем последний режим Terrain Response из широковещательного
+// кадра 0x422 (байт 7) - без запросов в шину. Пишется из ISR, читается из задачи.
+static volatile uint8_t s_terrain_raw;
+static volatile uint32_t s_terrain_time_s; // 0 - ещё не было кадра
+
 static bool IRAM_ATTR active_rx_cb(twai_node_handle_t handle, const twai_rx_done_event_data_t *edata, void *user_ctx) {
     uint8_t scratch[8];
     twai_frame_t rx = {.buffer = scratch, .buffer_len = sizeof(scratch)};
@@ -136,6 +141,10 @@ static bool IRAM_ATTR active_rx_cb(twai_node_handle_t handle, const twai_rx_done
             .dlc = (uint8_t)rx.header.dlc,
         };
         memcpy(item.data, scratch, sizeof(item.data));
+        if (item.id == 0x422 && !item.extd && item.dlc >= 8) {
+            s_terrain_raw = item.data[7];
+            s_terrain_time_s = (uint32_t)(esp_timer_get_time() / 1000000) + 1;
+        }
         xQueueSendFromISR(s_rx_queue, &item, &woken);
         s_last_rx_time_s = (uint32_t)(esp_timer_get_time() / 1000000);
     }
@@ -279,4 +288,12 @@ esp_err_t can_driver_transmit_obd(uint32_t id, uint8_t service, const uint8_t *p
     // Ждём завершения передачи, не возвращаясь раньше: data лежит на стеке,
     // а драйвер держит указатель на него до реальной отправки по шине.
     return twai_node_transmit_wait_all_done(s_node, 200);
+}
+
+bool can_driver_terrain(uint8_t *raw) {
+    uint32_t t = s_terrain_time_s;
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000000) + 1;
+    if (t == 0 || now - t > 3) return false; // кадр 0x422 шлют часто; 3 с тишины = нет данных
+    *raw = s_terrain_raw;
+    return true;
 }

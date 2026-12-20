@@ -15,6 +15,7 @@ typedef enum {
     D4_MSG_TELEMETRY     = 0x01, // узел -> дисплей, раз в полный цикл опроса PID уровня 1
     D4_MSG_DTC           = 0x02, // узел -> дисплей, после каждой проверки DTC (режим 0x03)
     D4_MSG_SUSPENSION    = 0x03, // узел -> дисплей, раз в цикл опроса высот подвески (UDS 0x22 к 0x7D3)
+    D4_MSG_TERRAIN       = 0x04, // узел -> дисплей, режим Terrain Response (широковещательный кадр 0x422)
     D4_MSG_PAIR_REQUEST  = 0x10, // broadcast, открытым текстом, только в режиме пэйринга
     D4_MSG_PAIR_RESPONSE = 0x11, // unicast, открытым текстом, только в режиме пэйринга
 } d4_msg_type_t;
@@ -78,6 +79,22 @@ typedef struct __attribute__((packed)) {
     uint8_t valid_mask; // D4_SUSP_*
     float height[4];    // FL, FR, RL, RR
 } d4_suspension_msg_t;
+
+// Режим Terrain Response - из широковещательного кадра ID 0x422, байт 7 (см.
+// CLAUDE.md "Кандидаты сигналов"). Узел не запрашивает его, а пассивно
+// запоминает последнее значение.
+#define D4_TERRAIN_RAW_GENERAL 0x60 // обычный
+#define D4_TERRAIN_RAW_GGS     0x61 // трава/гравий/снег
+#define D4_TERRAIN_RAW_SAND    0x63
+#define D4_TERRAIN_RAW_MUD     0x64 // грязь/колея
+#define D4_TERRAIN_RAW_ROCK    0x6B // камни
+
+typedef struct __attribute__((packed)) {
+    uint8_t type;  // D4_MSG_TERRAIN
+    uint8_t seq;
+    uint8_t valid; // 1 - кадр 0x422 был недавно; 0 - нет данных
+    uint8_t raw;   // D4_TERRAIN_RAW_*; неизвестное значение дисплей показывает как "--"
+} d4_terrain_msg_t;
 
 #define D4_PAIR_NONCE_LEN 8
 #define D4_PAIR_LMK_LEN   16 // = ESP_NOW_KEY_LEN
