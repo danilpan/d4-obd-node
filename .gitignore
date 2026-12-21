@@ -6,3 +6,6 @@ dependencies.lock
 .claude/
 .idea/
 .DS_Store
+
+# Общий секретный ключ связи узел <-> дисплей (tools/gen_secret.py)
+main/d4_secret.h

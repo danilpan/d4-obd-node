@@ -18,8 +18,6 @@ typedef enum {
     D4_MSG_TERRAIN       = 0x04, // узел -> дисплей, режим Terrain Response (широковещательный кадр 0x422)
     D4_MSG_TRANS_TEMP    = 0x05, // узел -> дисплей, температура масла АКПП (UDS 0x22 к 0x7E1)
     D4_MSG_AIR           = 0x06, // узел -> дисплей, давление в канале и температура компрессора (UDS 0x22 к 0x7D3)
-    D4_MSG_PAIR_REQUEST  = 0x10, // broadcast, открытым текстом, только в режиме пэйринга
-    D4_MSG_PAIR_RESPONSE = 0x11, // unicast, открытым текстом, только в режиме пэйринга
 } d4_msg_type_t;
 
 // Биты valid_mask - в порядке obd_pid_level1_list узла (main.c). Бит не
@@ -120,17 +118,3 @@ typedef struct __attribute__((packed)) {
     uint16_t pressure_raw;
     float comp_temp_c;
 } d4_air_msg_t;
-
-#define D4_PAIR_NONCE_LEN 8
-#define D4_PAIR_LMK_LEN   16 // = ESP_NOW_KEY_LEN
-
-// Пэйринг идёт открытым текстом (см. espnow_link.c) - это осознанный
-// компромисс: безопасность держится на физическом присутствии в узком окне
-// пэйринга, а не на секретности самого обмена. nonce в PAIR_REQUEST сейчас не
-// проверяется на стороне получателя (анти-replay не требуется в этой модели
-// угроз) - зарезервирован на будущее.
-typedef struct __attribute__((packed)) {
-    uint8_t type;                    // D4_MSG_PAIR_REQUEST / D4_MSG_PAIR_RESPONSE
-    uint8_t nonce[D4_PAIR_NONCE_LEN]; // только в PAIR_REQUEST
-    uint8_t lmk[D4_PAIR_LMK_LEN];     // только в PAIR_RESPONSE; в PAIR_REQUEST - нули
-} d4_pair_msg_t;
