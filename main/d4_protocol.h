@@ -16,7 +16,8 @@ typedef enum {
     D4_MSG_DTC           = 0x02, // узел -> дисплей, после каждой проверки DTC (режим 0x03)
     D4_MSG_SUSPENSION    = 0x03, // узел -> дисплей, раз в цикл опроса высот подвески (UDS 0x22 к 0x7D3)
     D4_MSG_TERRAIN       = 0x04, // узел -> дисплей, режим Terrain Response (широковещательный кадр 0x422)
-    D4_MSG_TRANS_TEMP    = 0x05, // узел -> дисплей, температура АКПП (источник пока не найден - см. CLAUDE.md)
+    D4_MSG_TRANS_TEMP    = 0x05, // узел -> дисплей, температура масла АКПП (UDS 0x22 к 0x7E1)
+    D4_MSG_AIR           = 0x06, // узел -> дисплей, давление в канале и температура компрессора (UDS 0x22 к 0x7D3)
     D4_MSG_PAIR_REQUEST  = 0x10, // broadcast, открытым текстом, только в режиме пэйринга
     D4_MSG_PAIR_RESPONSE = 0x11, // unicast, открытым текстом, только в режиме пэйринга
 } d4_msg_type_t;
@@ -105,6 +106,20 @@ typedef struct __attribute__((packed)) {
     uint8_t valid; // 1 - значение свежее
     float temp_c;
 } d4_trans_temp_msg_t;
+
+// Пневмосистема. valid_mask: бит0 - давление, бит1 - температура компрессора
+// (установлен, только если параметр ответил в этом цикле). Давление - сырое
+// значение DID 0x3B07 (единицы не определены, на покое ~300); температура °C.
+#define D4_AIR_PRESSURE (1 << 0)
+#define D4_AIR_COMP_TEMP (1 << 1)
+
+typedef struct __attribute__((packed)) {
+    uint8_t type; // D4_MSG_AIR
+    uint8_t seq;
+    uint8_t valid_mask;
+    uint16_t pressure_raw;
+    float comp_temp_c;
+} d4_air_msg_t;
 
 #define D4_PAIR_NONCE_LEN 8
 #define D4_PAIR_LMK_LEN   16 // = ESP_NOW_KEY_LEN

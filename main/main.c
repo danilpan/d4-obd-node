@@ -31,6 +31,7 @@
 #include "obd_pid.h"
 #include "susp_uds.h"
 #include "trans_uds.h"
+#include "air_uds.h"
 
 #define PID_RESPONSE_TIMEOUT_MS 150
 #define DTC_CHECK_PERIOD_MS     10000
@@ -43,6 +44,7 @@
 static d4_telemetry_msg_t s_telemetry = {.type = D4_MSG_TELEMETRY};
 static d4_suspension_msg_t s_susp = {.type = D4_MSG_SUSPENSION};
 static d4_terrain_msg_t s_terrain_msg = {.type = D4_MSG_TERRAIN};
+static d4_air_msg_t s_air_msg = {.type = D4_MSG_AIR};
 static d4_trans_temp_msg_t s_trans_msg = {.type = D4_MSG_TRANS_TEMP};
 static float s_last_vbat = 0.0f;
 
@@ -202,6 +204,40 @@ static void poll_trans_temp(void) {
     espnow_link_send(&s_trans_msg, sizeof(s_trans_msg));
 }
 
+// Опрашивает давление в канале и температуру компрессора (блок 0x7D3). Если
+// первый параметр не ответил - второй пропускается (блок молчит).
+static void poll_air(void) {
+    s_air_msg.valid_mask = 0;
+    for (int p = 0; p < AIR_PARAM_COUNT; p++) {
+        bool got = false;
+        float v = 0.0f;
+        if (air_uds_request((air_param_t)p) == ESP_OK) {
+            TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(PID_RESPONSE_TIMEOUT_MS);
+            while (!got && xTaskGetTickCount() < deadline) {
+                can_rx_item_t frame;
+                if (!can_driver_receive(&frame, pdMS_TO_TICKS(20))) {
+                    continue;
+                }
+                got = air_uds_try_parse(&frame, (air_param_t)p, &v);
+            }
+        }
+        if (got && p == AIR_PARAM_PRESSURE) {
+            s_air_msg.pressure_raw = (uint16_t)v;
+            s_air_msg.valid_mask |= D4_AIR_PRESSURE;
+        } else if (got) {
+            s_air_msg.comp_temp_c = v;
+            s_air_msg.valid_mask |= D4_AIR_COMP_TEMP;
+        }
+        if (!got && p == 0) {
+            break;
+        }
+    }
+    printf("air pressure=%u comp=%.0f valid=0x%02x\n", s_air_msg.pressure_raw, s_air_msg.comp_temp_c,
+           s_air_msg.valid_mask);
+    s_air_msg.seq++;
+    espnow_link_send(&s_air_msg, sizeof(s_air_msg));
+}
+
 void app_main(void) {
     printf("# D4 OBD-node v0.1 starting...\n");
 
@@ -241,6 +277,7 @@ void app_main(void) {
             espnow_link_send(&s_telemetry, sizeof(s_telemetry));
             poll_suspension();
             poll_trans_temp();
+            poll_air();
             s_terrain_msg.valid = can_driver_terrain(&s_terrain_msg.raw) ? 1 : 0;
             s_terrain_msg.seq++;
             espnow_link_send(&s_terrain_msg, sizeof(s_terrain_msg));
