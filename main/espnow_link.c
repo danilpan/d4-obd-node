@@ -184,6 +184,8 @@ esp_err_t espnow_link_init(espnow_link_rx_cb_t on_rx) {
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
+    // Без энергосбережения: в режиме MIN_MODEM широковещательные кадры принимаются плохо (особенно рядом с BLE).
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
     ESP_ERROR_CHECK(esp_wifi_set_channel(D4_ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE));
     err = esp_wifi_get_mac(WIFI_IF_STA, s_own_mac);
     if (err != ESP_OK) return err;
